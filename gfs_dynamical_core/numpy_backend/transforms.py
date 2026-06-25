@@ -189,6 +189,51 @@ def s2_inverse_np(flm, kernel, spin: int = 0):
     return f
 
 
+def grid_to_spectral(grid_state: GridState, config: TransformConfig) -> SpectralState:
+    """Numpy port of ``jax.transforms.grid_to_spectral`` (grid state -> spectral).
+
+    Used to build initial conditions. (u, v) -> (vort, div) via the exact
+    spin+1/spin-1 forward decomposition; scalars/tracers via spin-0 forward;
+    all fields triangularly truncated. Fully batched (no per-level loop).
+    """
+    L = config.L
+    T = config.truncation
+    radius = config.radius
+    kf0 = config.kernels.forward(0)
+    kf1 = config.kernels.forward(1)
+    kfm1 = config.kernels.forward(-1)
+
+    l_arr = np.arange(L)
+    lf = np.sqrt(l_arr * (l_arr + 1))[:, None]
+
+    flm_temp = s2_forward_np(grid_state.temperature, kf0)
+    flm_tracers = s2_forward_np(grid_state.tracers, kf0)
+    flm_lnps = s2_forward_np(grid_state.log_surface_pressure, kf0)
+
+    f_plus = -grid_state.v + 1j * grid_state.u  # spin +1
+    f_minus = grid_state.v + 1j * grid_state.u  # spin -1
+    F1_lm = s2_forward_np(f_plus, kf1, spin=1)
+    Fm1_lm = s2_forward_np(f_minus, kfm1, spin=-1)
+    result_p = lf * F1_lm / radius  # D + i*zeta
+    result_m = lf * Fm1_lm / radius  # D - i*zeta
+    flm_div = (result_p + result_m) / 2
+    flm_vort = (result_p - result_m) / (2j)
+
+    flm_vort = enforce_triangular_truncation(flm_vort, L, T)
+    flm_div = enforce_triangular_truncation(flm_div, L, T)
+    flm_temp = enforce_triangular_truncation(flm_temp, L, T)
+    flm_lnps = enforce_triangular_truncation(flm_lnps, L, T)
+    flm_tracers = enforce_triangular_truncation(flm_tracers, L, T)
+
+    return SpectralState(
+        vorticity=flm_vort,
+        divergence=flm_div,
+        temperature=flm_temp,
+        log_surface_pressure=flm_lnps,
+        tracers=flm_tracers,
+    )
+
+
 def enforce_triangular_truncation(flm, L, T):
     """Numpy port of ``jax.transforms.enforce_triangular_truncation``.
 

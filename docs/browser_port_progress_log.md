@@ -132,3 +132,25 @@ ICs → spectral), diffusion setup (`disspec`/`diff_prof`), maybe the dry-mass
 fixer (`compute_dry_mass_fixer`, not yet ported), and a CFL-safe `dt` for a
 stable multi-day run (R6). This is where explicit stability gets stress-tested
 and a human eyeball on the day-7–9 wave is worthwhile.
+
+## 2026-06-25 — M0 in progress: numpy==jax trajectory parity + L=64 stability
+
+- [CODE] Ported `grid_to_spectral` (numpy_backend/transforms.py) and
+  `init_diffusion_operators` (numpy_backend/stepper.py — already pure-numpy in
+  jax, just dropped jnp wrappers).
+- [TEST] `tests/test_numpy_dycore.py` now 6 tests (16 total numpy, all green):
+  + `grid_to_spectral` == jax (1e-10);
+  + `init_diffusion_operators` disspec/diff_prof/dmp_prof == jax (1e-12);
+  + **trajectory parity**: numpy & jax explicit integrators track over an 8-step
+    rollout *with hyperdiffusion active* to 1e-6 — the rigorous M0 "numpy ==
+    validated jax" criterion (and jax is already validated vs Fortran/JW06, so
+    correctness transfers).
+- [CODE] M0 driver `examples/baroclinic_wave_numpy.py`: DCMIP-4.1 IC via climt on
+  the GL grid (climt ny=64 lats match s2fft GL to 1e-14), pure-numpy explicit
+  run, dry/adiabatic (no dry-mass fixer needed), saves ps-anomaly snapshots.
+- [TEST] L=64 smoke (0.25 day, dt=150s): **stable** — finite, |u|max ~30 m/s
+  (physical), ps anomalies small/growing. **R6 looking good** at dt=150.
+  **Speed ~1.37 s/step** single-thread numpy at L=64 ⇒ full 9-day run ≈ 2 h.
+
+**Next:** full 9-day L=64 run (launched in background) → day-7–9 wave plot for a
+human eyeball; that completes M0's qualitative check.

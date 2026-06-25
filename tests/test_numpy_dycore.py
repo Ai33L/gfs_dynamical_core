@@ -99,6 +99,53 @@ def _mock_dynamics_configs(n_lev):
     return jcfg, ncfg
 
 
+def test_grid_to_spectral_matches_jax():
+    """numpy grid_to_spectral reproduces jax grid_to_spectral (IC construction)."""
+    from jax import config as jax_config
+
+    jax_config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+
+    from gfs_dynamical_core.jax import states as jstates
+    from gfs_dynamical_core.jax import transforms as jtransforms
+    from gfs_dynamical_core.numpy_backend import states as nstates
+    from gfs_dynamical_core.numpy_backend import transforms as ntransforms
+
+    L, n_lev, n_tracers = 8, 4, 2
+    n_lat, n_lon = L, 2 * L - 1
+    rng = np.random.default_rng(11)
+    u = rng.standard_normal((n_lev, n_lat, n_lon))
+    v = rng.standard_normal((n_lev, n_lat, n_lon))
+    temp = 280.0 + rng.standard_normal((n_lev, n_lat, n_lon))
+    lnps = np.log(1e5) + 1e-3 * rng.standard_normal((n_lat, n_lon))
+    q = 1e-3 + 1e-4 * rng.standard_normal((n_tracers, n_lev, n_lat, n_lon))
+    z = np.zeros((n_lev, n_lat, n_lon))
+
+    jcfg = jtransforms.TransformConfig(L=L)
+    jtransforms.prebuild_kernels(L, "gl")
+    jgrid = jstates.GridState(
+        u=jnp.asarray(u), v=jnp.asarray(v), temperature=jnp.asarray(temp),
+        vorticity=jnp.asarray(z), divergence=jnp.asarray(z),
+        log_surface_pressure=jnp.asarray(lnps), tracers=jnp.asarray(q))
+    jspec = jtransforms.grid_to_spectral(jgrid, jcfg)
+
+    kernels = ntransforms.KernelSet(
+        L=L, sampling="gl",
+        kernels={(s, f): ntransforms.bake_kernel(L, "gl", s, f)
+                 for (s, f) in ntransforms._DYCORE_KERNELS})
+    ncfg = ntransforms.TransformConfig(L=L, kernels=kernels)
+    ngrid = nstates.GridState(
+        u=u, v=v, temperature=temp, vorticity=z, divergence=z,
+        log_surface_pressure=lnps, tracers=q)
+    nspec = ntransforms.grid_to_spectral(ngrid, ncfg)
+
+    for field in ("vorticity", "divergence", "temperature",
+                  "log_surface_pressure", "tracers"):
+        np.testing.assert_allclose(
+            getattr(nspec, field), np.asarray(getattr(jspec, field)),
+            atol=1e-10, rtol=1e-10, err_msg=f"SpectralState.{field} mismatch")
+
+
 def test_get_spectral_tendencies_matches_jax():
     """numpy get_spectral_tendencies reproduces the jax dynamics layer."""
     from jax import config as jax_config
@@ -158,6 +205,114 @@ def test_get_spectral_tendencies_matches_jax():
         np.testing.assert_allclose(
             getattr(ntends, field), np.asarray(getattr(jtends, field)),
             atol=1e-9, rtol=1e-9, err_msg=f"SpectralTendencies.{field} mismatch")
+
+
+def test_init_diffusion_operators_matches_jax():
+    """numpy init_diffusion_operators reproduces jax's disspec/diff_prof/dmp_prof."""
+    from jax import config as jax_config
+
+    jax_config.update("jax_enable_x64", True)
+
+    from gfs_dynamical_core.jax import stepper as jstepper
+    from gfs_dynamical_core.jax import transforms as jtransforms
+    from gfs_dynamical_core.numpy_backend import stepper as nstepper
+    from gfs_dynamical_core.numpy_backend import transforms as ntransforms
+
+    L, n_lev = 16, 12
+    jdyncfg, ndyncfg = _mock_dynamics_configs(n_lev)
+    jtrans = jtransforms.TransformConfig(L=L)
+    kernels = ntransforms.KernelSet(
+        L=L, sampling="gl",
+        kernels={(s, f): ntransforms.bake_kernel(L, "gl", s, f)
+                 for (s, f) in ntransforms._DYCORE_KERNELS})
+    ntrans = ntransforms.TransformConfig(L=L, kernels=kernels)
+
+    jops = jstepper.init_diffusion_operators(
+        jdyncfg, jtrans, dt=600.0, number_of_damped_levels=3)
+    nops = nstepper.init_diffusion_operators(
+        ndyncfg, ntrans, dt=600.0, number_of_damped_levels=3)
+
+    for key in ("disspec", "diff_prof", "dmp_prof"):
+        np.testing.assert_allclose(
+            nops[key], np.asarray(jops[key]), atol=1e-12, rtol=1e-12,
+            err_msg=f"diffusion op {key} mismatch")
+
+
+def test_explicit_trajectory_tracks_jax():
+    """numpy and jax explicit integrators track over a multi-step rollout with
+    hyperdiffusion active — the rigorous M0 'numpy == validated jax' check."""
+    from jax import config as jax_config
+
+    jax_config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+
+    from gfs_dynamical_core.jax import states as jstates
+    from gfs_dynamical_core.jax import stepper as jstepper
+    from gfs_dynamical_core.jax import transforms as jtransforms
+    from gfs_dynamical_core.numpy_backend import states as nstates
+    from gfs_dynamical_core.numpy_backend import stepper as nstepper
+    from gfs_dynamical_core.numpy_backend import transforms as ntransforms
+
+    L, n_lev = 24, 8
+    n_lat, n_lon = L, 2 * L - 1
+    n_steps, dt = 8, 200.0
+
+    # Smooth physical zonal IC + small wave-2 temperature perturbation.
+    lats = ntransforms.get_gaussian_latitudes(L)
+    lat2d = lats[:, None]
+    lon = np.linspace(0, 2 * np.pi, n_lon, endpoint=False)[None, :]
+    base_t = 280.0 - 25.0 * np.sin(lat2d) ** 2
+    pert = 1.0 * np.cos(lat2d) ** 2 * np.cos(2 * lon)
+    temp = np.broadcast_to(base_t + pert, (n_lev, n_lat, n_lon)).copy()
+    u = (15.0 * np.cos(lat2d)) * np.ones((n_lev, n_lat, n_lon))
+    v = np.zeros((n_lev, n_lat, n_lon))
+    lnps = np.log(1e5) * np.ones((n_lat, n_lon))
+    q = 1e-3 * np.ones((1, n_lev, n_lat, n_lon))
+    z = np.zeros((n_lev, n_lat, n_lon))
+
+    jdyncfg, ndyncfg = _mock_dynamics_configs(n_lev)
+
+    # numpy backend
+    kernels = ntransforms.KernelSet(
+        L=L, sampling="gl",
+        kernels={(s, f): ntransforms.bake_kernel(L, "gl", s, f)
+                 for (s, f) in ntransforms._DYCORE_KERNELS})
+    ntrans = ntransforms.TransformConfig(L=L, kernels=kernels)
+    nops = nstepper.init_diffusion_operators(ndyncfg, ntrans, dt)
+    nsc = nstepper.StepperConfig(dt=dt, explicit=True, **nops)
+    ngrid = nstates.GridState(u=u, v=v, temperature=temp, vorticity=z,
+                              divergence=z, log_surface_pressure=lnps, tracers=q)
+    nstate = ntransforms.grid_to_spectral(ngrid, ntrans)
+    nphis = (np.zeros((n_lat, n_lon)), np.zeros((n_lat, n_lon)))
+
+    # jax backend, seeded from the SAME spectral IC
+    jtrans = jtransforms.TransformConfig(L=L)
+    jtransforms.prebuild_kernels(L, "gl")
+    jsc = jstepper.StepperConfig(
+        dt=dt, explicit=True,
+        disspec=jnp.asarray(nops["disspec"]),
+        diff_prof=jnp.asarray(nops["diff_prof"]),
+        dmp_prof=jnp.asarray(nops["dmp_prof"]))
+    jstate = jstates.SpectralState(
+        vorticity=jnp.asarray(nstate.vorticity),
+        divergence=jnp.asarray(nstate.divergence),
+        temperature=jnp.asarray(nstate.temperature),
+        log_surface_pressure=jnp.asarray(nstate.log_surface_pressure),
+        tracers=jnp.asarray(nstate.tracers))
+    jphis = (jnp.zeros((n_lat, n_lon)), jnp.zeros((n_lat, n_lon)))
+    lats_j = jtransforms.get_gaussian_latitudes(L)
+
+    for _ in range(n_steps):
+        nstate = nstepper.advance(nstate, nphis, ndyncfg, ntrans, nsc,
+                                  np.asarray(lats))
+        jstate = jstepper.advance(jstate, jphis, jdyncfg, jtrans, jsc, lats_j)
+
+    assert not np.isnan(nstate.vorticity).any(), "numpy rollout went NaN"
+    for field in ("vorticity", "divergence", "temperature",
+                  "log_surface_pressure"):
+        np.testing.assert_allclose(
+            getattr(nstate, field), np.asarray(getattr(jstate, field)),
+            atol=1e-9, rtol=1e-6, err_msg=f"trajectory {field} drifted from jax")
 
 
 def test_advance_explicit_matches_jax():
