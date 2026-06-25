@@ -154,3 +154,27 @@ and a human eyeball on the day-7–9 wave is worthwhile.
 
 **Next:** full 9-day L=64 run (launched in background) → day-7–9 wave plot for a
 human eyeball; that completes M0's qualitative check.
+
+## 2026-06-25 — M0 PASSES: full 9-day L=64 baroclinic wave
+
+- [TEST] Full 9-day L=64 explicit run (dt=150s, dry/adiabatic) completed —
+  **stable every step (finite=True throughout)**. R6 resolved: explicit stepping
+  holds for the whole baroclinic integration. Runtime ~2.8 h (~1.2–2.4 s/step;
+  per-step rose mid-run, likely thermal/load).
+- [TEST] Textbook JW06 growth — ps-anomaly (hPa) min/max by day:
+  d5 −3.5/+2.8, d6 −7.4/+5.6, d7 −16.4/+10.3, d8 −35.7/+15.8,
+  **d9 −60.2/+24.3** (cyclone-deepening asymmetry as in JW06). |u|max physical
+  (37–44 m/s) throughout.
+- [PLOT] `examples/plot_baroclinic_numpy.py` → build/baroclinic_numpy.png:
+  NH wave train ~45–60°N, alternating H/L anomalies, eastward propagation,
+  deep cyclones by day 9, SH quiet — matches the published Jablonowski–Williamson
+  reference.
+
+**M0 PASSES** — D7 criteria both met: (1) numpy == validated jax (trajectory
+parity + 16 unit tests), (2) day-7–9 wave matches JW06 (qualitative). The
+pure-numpy explicit dycore reproduces the baroclinic-wave benchmark.
+
+**Next:** M1 — Held–Suarez long-run demo (climt-free; D8). Then WP3/WP4/WP5
+Pyodide packaging + the in-browser T21 demo. (Note: `compute_dry_mass_fixer`
+still unported — only needed for non-adiabatic moisture-conserving runs, not the
+dry baroclinic test or H-S.)
