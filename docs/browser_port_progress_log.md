@@ -1,0 +1,134 @@
+# Browser/Pyodide numpy-backend — progress log
+
+Changelog-style. Append new entries at the bottom; don't rewrite history.
+Spec: `docs/specs/browser_aquaplanet_pyodide.md`. Each finding marked
+[CODE] (read source) or [TEST] (ran a numerical/automated check).
+
+---
+
+## 2026-06-25 — WP2 transform core complete (numpy SHT via baked kernels)
+
+**Status:** WP2 transform core DONE & green (7 tests). New code:
+`gfs_dynamical_core/numpy_backend/{__init__,transforms,_bake_kernels}.py`;
+tests in `tests/test_numpy_transforms.py`. Done via TDD (red→green each step).
+
+- [CODE] s2fft's precompute transform (`spherical.{forward,inverse}_transform_jax`)
+  for `sampling="gl", reality=False` (the dycore's config) reduces to:
+  inverse = `einsum("...tlm,...lm->...tm", kernel, flm)` → `ifftshift` →
+  `ifft(norm="forward")`; forward = `fft(norm="backward")` → `fftshift` →
+  `einsum("...tlm,...tm->...lm", kernel, ftm)`, each ×`(-1)**spin`. All
+  numpy-native (`np.fft`), kernel is the only precomputed object. Ported these
+  verbatim to numpy in `numpy_backend/transforms.py`.
+- [TEST] numpy inverse & forward match the gfs JAX wrappers
+  (`jax.transforms.s2_{inverse,forward}`) to 1e-10, spin 0 and spin 1.
+- [TEST] round-trip grid→spectral→grid→spectral is identity to 1e-11
+  (confirms gl-quadrature exactness assumption holds in the numpy path).
+- [TEST] batched `(n_lev, L, 2L-1)` transform == per-level loop (einsum ellipsis
+  handles the level axis the dycore needs).
+- [TEST] `save_kernels`/`load_kernels` (.npz bundle of the 5 dycore kernels
+  `(spin,forward) ∈ {(0,T),(0,F),(1,T),(1,F),(-1,T)}`) round-trips; a *loaded*
+  kernel still matches s2fft.
+- [TEST] subprocess guard: importing `numpy_backend.transforms` + running the
+  runtime path imports **no jax, no s2fft** (s2fft import is lazy, inside
+  `bake_kernel`/`save_kernels` only). This is the core browser premise.
+- [TEST] real bundles baked: **L=32 → 2.6 MB** (browser target; well under the
+  ~5 MB the spec predicted), L=64 → 20.8 MB (desktop M0 validation only).
+  Needs `JAX_PLATFORMS=cpu` + `JAX_ENABLE_X64=True` before s2fft import (Apple
+  Metal backend raises `UNIMPLEMENTED: default_memory_space`); `_bake_kernels.py`
+  sets these at module top.
+
+**DECISION SURFACED (blocks browser packaging, not WP1):** the parent
+`gfs_dynamical_core/__init__.py` imports `sympl` + `.component` → the Cython
+Fortran extension `_gfs_dynamics.*.so`. That .so won't exist in Pyodide, so
+`import gfs_dynamical_core.numpy_backend...` would fail there even though the
+numpy backend itself is pure. The jax/s2fft-cleanliness test passes here only
+because the .so exists in this env — it does **not** prove .so-independence.
+Options for WP4 (need a call):
+  1. Guard the `.component` import in the parent `__init__` (try/except) so the
+     package imports without the Fortran extension — minimal, but silently
+     swallowing an ImportError could mask real desktop build failures.
+  2. Ship `numpy_backend` as a standalone top-level package for the browser so
+     importing it never triggers the parent `__init__`.
+  3. Lazy-import `.component` in the parent `__init__` (only on first use).
+Not blocking WP1 (the dycore port) — only the eventual Pyodide bring-up.
+
+**Next:** WP1 — port `states/dynamics/stepper` to numpy with `explicit=True`,
+TDD against `tests/test_jax_stepper.py::test_advance_explicit`, then the L=64
+explicit baroclinic wave (M0).
+
+## 2026-06-25 — Packaging decision resolved (lazy component import)
+
+User chose: lazy-load `GFSDynamicalCore` so the browser path doesn't drag in the
+Fortran ext/climt. User constraint: **"every core should have top of pressure
+defined"** → keep `top_of_model_pressure` universal, not Fortran-only.
+
+- [CODE] Cause confirmed: `gfs_dynamical_core/__init__.py` did
+  `from .component import GFSDynamicalCore`; `component.py` imports
+  `climt._core` (line 1) and `_gfs_dynamics` (line 16) — so importing *any*
+  submodule pulled climt + the Fortran `.so`.
+- [CODE] Rewrote `__init__.py`: `sympl.set_constant("top_of_model_pressure",
+  20.0, "Pa")` stays eager (universal); `GFSDynamicalCore` now served via PEP-562
+  module `__getattr__` (lazy `.component` import). Fixed `__all__` (was the class
+  object, now `["GFSDynamicalCore"]`).
+- [TEST] New guards (in `test_numpy_transforms.py`): importing the numpy backend
+  imports no climt and no `_gfs_dynamics`; `top_of_model_pressure` still defined
+  after a numpy-only import; `from gfs_dynamical_core import GFSDynamicalCore`
+  still works. All 10 transform/packaging tests green.
+- [TEST] Regression check: `test_components.py` + `test_initialization.py` +
+  `test_config_migration.py` → 18 passed (the Fortran/desktop path is intact).
+  Only failure is the pre-existing `test_ruff_runnable` (ruff not on PATH; env
+  issue, unrelated).
+
+**Next (unchanged):** WP1 dycore port.
+
+## 2026-06-25 — WP1 brick 1: `spectral_to_grid` ported (numpy == jax)
+
+- [CODE] New `numpy_backend/states.py` (flax.struct → plain `@dataclass`) and
+  `numpy_backend/transforms.py` additions: `TransformConfig` (carries the baked
+  `KernelSet`), `get_grid_dimensions`, `get_gaussian_latitudes`,
+  `spectral_to_grid`.
+- [CODE] The JAX `spectral_to_grid` vmaps a per-level closure; the numpy port is
+  fully batched through `s2_inverse_np` (einsum ellipsis handles the
+  level/tracer leading axes) — no Python loop. Vector field (u,v) and all
+  gradients via the spin-1 inverse, exactly as JAX.
+- [TEST] `tests/test_numpy_dycore.py::test_spectral_to_grid_matches_jax`:
+  numpy vs jax on a random (L=8, 4 levels, 2 tracers) state — all 7 GridState
+  fields + 6 GridGradients fields match to **1e-11**. Green.
+
+**Next:** WP1 brick 2 — dynamics layer (`get_spectral_tendencies`:
+pressure diagnostics + grid tendencies + `grid_to_spectral_tendencies`), tested
+against jax; then brick 3 — `advance` (explicit) == jax → reproduce
+`test_advance_explicit`.
+
+## 2026-06-25 — WP1 bricks 2 & 3 done: full explicit numpy step == jax
+
+WP1 core acceptance met — the numpy backend reproduces a full explicit dycore
+step, validated against the JAX backend. New: `numpy_backend/dynamics.py`,
+`numpy_backend/stepper.py`; transforms gained `enforce_triangular_truncation` +
+`grid_to_spectral_tendencies`.
+
+- [CODE] Ported dynamics 1:1: pressure diagnostics, vertical velocities,
+  centered + Thuburn tracer advection, pressure-gradient force, energy
+  conversion, tendency assembly, `get_spectral_tendencies`. JAX `.at[i].set`
+  → in-place numpy writes; the tracer `vmap` → a small loop over tracers; scalar
+  `vmap`s collapse into batched `s2_forward_np`. Wrapped the TOA `rlnp`/`alfa`
+  (pk→0) in `np.errstate` — values are overwritten at `[-1]`, matching JAX,
+  output stays pristine.
+- [CODE] Ported the stepper's **explicit** `advance` only (3-stage RK +
+  optional per-mode diffusion); dropped the semi-implicit solve/matrices per D6
+  → no `np.linalg` in the path. `explicit=False` raises NotImplementedError.
+- [TEST] `tests/test_numpy_dycore.py` (3 tests, all green):
+  `spectral_to_grid` == jax (1e-11); `get_spectral_tendencies` == jax (1e-9);
+  explicit `advance` == jax on the `test_advance_explicit` setup (L=4, n_lev=10,
+  dt=10) — all 5 state fields to 1e-8. Dynamics + stepper matched jax on the
+  first parity run (faithful 1:1 port).
+- [TEST] Whole `numpy_backend` (transforms+dynamics+stepper) imports with **zero**
+  jax/jaxlib/s2fft/climt/Fortran in `sys.modules`. 13/13 numpy tests pass.
+
+**Status:** WP1 core complete (explicit numpy step validated). NOT committed
+(still on `jax-port`, untracked).
+**Next:** M0 — L=64 explicit baroclinic wave. Needs: `grid_to_spectral` (DCMIP
+ICs → spectral), diffusion setup (`disspec`/`diff_prof`), maybe the dry-mass
+fixer (`compute_dry_mass_fixer`, not yet ported), and a CFL-safe `dt` for a
+stable multi-day run (R6). This is where explicit stability gets stress-tested
+and a human eyeball on the day-7–9 wave is worthwhile.
