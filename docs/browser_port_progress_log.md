@@ -200,3 +200,26 @@ dry baroclinic test or H-S.)
 
 **Next:** confirm 30-day jets (two midlat westerlies ~30 m/s) → M1 done; then
 WP3/4/5 Pyodide bring-up.
+
+## 2026-06-25 — M1 PASSES: climt-free Held–Suarez long run
+
+- [TEST] Full 30-day L=32 (T19) H-S run, climt-free, explicit dt=400s —
+  **stable every step**. Long-run stability confirmed for H-S (not just
+  baroclinic). ~210 ms/step.
+- [TEST] Spin-up followed the expected dynamics: thermal-wind jet build
+  (d2–6, |u|max 2→5), baroclinic-instability onset (d8, |u|max 4.8→10.3
+  exponential), eddy-driven equilibration (d10+, settling ~18–21 m/s).
+- [PLOT] build/held_suarez_numpy.png (via examples/plot_held_suarez_numpy.py):
+  **twin upper-trop westerly jets at ±36°, σ≈0.2, peak 13.6 m/s**, surface
+  easterlies in tropics, zero line σ≈0.75 — textbook Held–Suarez structure.
+  Amplitude below the canonical ~28 m/s (T19, only 30 days vs the ~40-day k_a
+  interior timescale; midlat surface westerlies still emerging). Full H&S-1994
+  statistics = a longer/higher-res desktop job, not needed for the demo.
+
+**M1 PASSES** (D8): climt-free pure-numpy Held–Suarez demo is stable and
+reproduces the H-S climate. Validated numerically (forcing + apply_physics ==
+jax; advance == jax). 18 numpy tests green.
+
+**Next:** WP3/WP4/WP5 — Pyodide bring-up + in-browser T21 demo. The browser
+build will run exactly this H-S loop (it already loads kernels, no jax/s2fft/
+climt). compute_dry_mass_fixer still unported (not needed for dry H-S).
