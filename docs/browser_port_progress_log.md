@@ -178,3 +178,25 @@ pure-numpy explicit dycore reproduces the baroclinic-wave benchmark.
 Pyodide packaging + the in-browser T21 demo. (Note: `compute_dry_mass_fixer`
 still unported — only needed for non-adiabatic moisture-conserving runs, not the
 dry baroclinic test or H-S.)
+
+## 2026-06-25 — M1 in progress: Held–Suarez climt-free path validated
+
+- [CODE] `numpy_backend/physics.py`: `held_suarez_tendency` (analytic Newtonian
+  relaxation + Rayleigh friction) and `apply_physics` (grid→spectral tendency
+  projection, time-split). Pure numpy.
+- [TEST] `tests/test_numpy_held_suarez.py` (2, green): forcing == jax H-S formula
+  (1e-12); `apply_physics` == jax spectral projection (1e-8). With `advance==jax`
+  (M0), the whole H-S loop is validated by composition. 18 numpy tests total.
+- [CODE] `examples/held_suarez_numpy.py`: fully climt-free driver (hardcoded
+  constants, numpy isothermal-rest IC, sigma coords, explicit). Loads pre-baked
+  L=32 kernels (no in-process jax baking).
+  + GOTCHA: in-process `bake_kernel` (jax/s2fft) hung the driver for minutes;
+    switched to `load_kernels` (build/kernels/kernels_gl_L32.npz). The browser
+    path loads kernels too, so this is the correct design.
+- [CODE] `examples/plot_held_suarez_numpy.py`: u(lat,sigma) jet plot.
+- [TEST] L=32 smoke (0.5 day): stable, **~205 ms/step** (~7× faster than L=64 —
+  T21 browser target is fast). Full 30-day run launched (~22 min) to spin up the
+  H-S jets.
+
+**Next:** confirm 30-day jets (two midlat westerlies ~30 m/s) → M1 done; then
+WP3/4/5 Pyodide bring-up.
