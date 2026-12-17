@@ -252,6 +252,12 @@ class GFSDynamicsJAX(TendencyStepper):
                 ignore_missing=True,
             )
         )
+        # As in GFSDynamicalCore: quantities the core does not step (not its own
+        # outputs, not a packed tracer) get a forward-Euler update from their
+        # physics tendency; the core already applied the rest inside the step.
+        stepped = set(self._gfs_output_properties) | set(self._tracer_packer.tracer_names)
+        for name in set(tendencies).difference(stepped):
+            new_state[name] = state[name] + tendencies[name] * timestep.total_seconds()
         for key in state.keys():
             if key not in new_state:
                 new_state[key] = state[key]
