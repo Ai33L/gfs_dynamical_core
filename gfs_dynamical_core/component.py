@@ -13,6 +13,7 @@ import sys
 import logging
 
 from ._property_utils import GFSError, get_valid_properties
+from .topography import TopographyFilter, DEFAULT_FACTOR_AT_TRUNCATION
 
 try:
     from . import _gfs_dynamics
@@ -127,6 +128,7 @@ class GFSDynamicalCore(TendencyStepper):
         damping_timescale=2.0 * 86400,
         moist=True,
         zero_negative_moisture=True,
+        topography_filter_factor=DEFAULT_FACTOR_AT_TRUNCATION,
     ):
         """
         Initialise the GFS dynamical core.
@@ -144,6 +146,14 @@ class GFSDynamicalCore(TendencyStepper):
             zero_negative_moisture (bool, optional):
                 If True, all negative values of moisture will be set to zero
                 before tracers are returned.
+
+            topography_filter_factor (float or None, optional):
+                Nonzero surface geopotential is passed through a Hoskins (1980)
+                filter before the dycore truncates it, to remove the Gibbs
+                ripples a sharp truncation leaves (see
+                :func:`gfs_dynamical_core.topography.hoskins_filter`). This is
+                the damping factor at the truncation wavenumber; None turns
+                the filter off. The input state is not changed.
         """
         tendency_component_list = tendency_component_list or []
         self._tendency_component = ImplicitTendencyComponentComposite(
@@ -175,6 +185,7 @@ class GFSDynamicalCore(TendencyStepper):
         self._damping_levels = number_of_damped_levels
         self._tau_damping = damping_timescale
         self._zero_negative_moisture = zero_negative_moisture
+        self._topography_filter = TopographyFilter(topography_filter_factor)
 
         self.initialized = False
 
@@ -459,7 +470,9 @@ class GFSDynamicalCore(TendencyStepper):
             outputs["air_pressure_on_interface_levels"],
         )
 
-        _gfs_dynamics.set_topography(state["surface_geopotential"])
+        _gfs_dynamics.set_topography(
+            self._topography_filter(state["surface_geopotential"], self._truncation)
+        )
 
         _gfs_dynamics.calculate_pressure()
 

@@ -11,6 +11,7 @@ from sympl import (
 )
 
 from ._property_utils import GFSError, get_valid_properties
+from .topography import TopographyFilter, DEFAULT_FACTOR_AT_TRUNCATION
 from .jax.dynamics import DynamicsConfig, compute_pressure_diagnostics
 from .jax.states import GridState
 from .jax.stepper import (
@@ -102,6 +103,7 @@ class GFSDynamicsJAX(TendencyStepper):
         tendency_component_list=None,
         adiabatic=False,
         zero_negative_moisture=True,
+        topography_filter_factor=DEFAULT_FACTOR_AT_TRUNCATION,
         **kwargs,
     ):
         tendency_component_list = tendency_component_list or []
@@ -152,6 +154,9 @@ class GFSDynamicsJAX(TendencyStepper):
         self.trans_config = None
         self.stepper_config = None
         self._phis_grads = None
+        # Hoskins (1980) filter of nonzero surface geopotential, applied once
+        # at the model truncation L - 1; None turns it off.
+        self._topography_filter = TopographyFilter(topography_filter_factor)
         self._latitudes = None
         # Dry-mass fixer state (computed once from the initial state).
         # Not used when adiabatic=True (matches Fortran run.f90 line 330).
@@ -372,6 +377,9 @@ class GFSDynamicsJAX(TendencyStepper):
         if self._phis_grads is None:
             sampling = self.trans_config.sampling
             radius = self.dyn_config.radius
+            phis = jnp.asarray(
+                self._topography_filter(np.asarray(phis), L - 1)
+            )
             phis_lm = s2_forward(phis, L, sampling)
             l_arr = jnp.arange(L)
             l_factor = jnp.sqrt(l_arr * (l_arr + 1))
