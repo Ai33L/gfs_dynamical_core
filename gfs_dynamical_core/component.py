@@ -362,9 +362,12 @@ class GFSDynamicalCore(TendencyStepper):
             )
         )
 
+        # Quantities the dycore stepped itself: its own outputs and every packed
+        # tracer (advected, with its physics tendency applied in the step). Only
+        # the rest get a forward-Euler update here; re-applying it to a tracer
+        # would overwrite the advected value with state + tendency * dt.
         gfs_output_quantities = list(self._gfs_output_properties.keys())
-        for tracer in self.prepend_tracers:
-            gfs_output_quantities.append(tracer[0])
+        gfs_output_quantities.extend(self._tracer_packer.tracer_names)
         remaining = set(tendencies.keys()).difference(gfs_output_quantities)
 
         for name in remaining:
