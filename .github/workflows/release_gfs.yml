@@ -3,6 +3,9 @@ name: Publish in GitHub Package Registry
 on:
   release:
     types: [published]
+  # Manual runs build the wheels only (publish-to-pypi needs a release event),
+  # to check a toolchain change before spending a version number on it.
+  workflow_dispatch:
 
 jobs:
   build_wheels:
@@ -51,13 +54,26 @@ jobs:
         if: ${{ runner.os == 'Linux' }}
         run: python -m cibuildwheel --output-dir dist
 
+      # The macOS runners have no plain "gfortran"; Homebrew's gcc provides
+      # versioned gcc-N/gfortran-N. Same setup as python-package.yml. On macOS
+      # cibuildwheel builds on the host, so these variables reach the build.
+      - name: Install Fortran compiler (macOS)
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          brew install gcc
+          CC=$(ls /opt/homebrew/bin/gcc-[0-9]* | sort -V | tail -1)
+          FC=$(ls /opt/homebrew/bin/gfortran-[0-9]* | sort -V | tail -1)
+          $CC --version
+          $FC --version
+          echo "CC=$CC" >> "$GITHUB_ENV"
+          echo "FC=$FC" >> "$GITHUB_ENV"
+          echo "F77=$FC" >> "$GITHUB_ENV"
+
       - name: Build on macOS
         env:
           CIBW_BUILD: cp310-* cp311-* cp312-*
           CIBW_ARCHS_MACOS: "arm64"
           CIBW_ENVIRONMENT: "CLIMT_ARCH=Darwin MACOSX_DEPLOYMENT_TARGET=15.0"
-          # CIBW_ENVIRONMENT: "CC=gcc-8 FC=gfortran-8 CLIMT_ARCH=Darwin"
-          # CIBW_BEFORE_ALL_MACOS: brew remove gcc; brew install gcc@8
         if: ${{ runner.os == 'macOS' }}
         run: python -m cibuildwheel --output-dir dist
 
@@ -69,8 +85,9 @@ jobs:
 
   publish-to-pypi:
     name: Publishing to PyPI
-    # A GitHub prerelease builds the wheels without publishing them.
-    if: ${{ !github.event.release.prerelease }}
+    # A GitHub prerelease, or a manual run, builds the wheels without
+    # publishing them.
+    if: ${{ github.event_name == 'release' && !github.event.release.prerelease }}
     needs:
       - build_wheels
     runs-on: ubuntu-latest
