@@ -9,8 +9,15 @@ jobs:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
+      # Build every platform even if one fails, so one toolchain breakage
+      # does not hide the state of the other.
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macOS-latest]
+        # macos-15 pinned, not macos-latest: on macos-latest (macOS 26) the
+        # OpenBLAS build fails with "gfortran: No such file or directory"
+        # (v0.3.1 and v0.3.2 never reached PyPI). climt's release workflow
+        # pins macos-15 for the same toolchain reasons.
+        os: [ubuntu-latest, macos-15]
         # python-version: [py38, py39, py310]
         #, windows-2019, macOS-10.15]
 
@@ -62,6 +69,8 @@ jobs:
 
   publish-to-pypi:
     name: Publishing to PyPI
+    # A GitHub prerelease builds the wheels without publishing them.
+    if: ${{ !github.event.release.prerelease }}
     needs:
       - build_wheels
     runs-on: ubuntu-latest
