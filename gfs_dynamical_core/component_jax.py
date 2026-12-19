@@ -10,7 +10,7 @@ from sympl import (
     restore_data_arrays_with_properties,
 )
 
-from ._property_utils import GFSError, get_valid_properties
+from ._property_utils import GFSError, get_valid_properties, top_of_model_pressure
 from .topography import TopographyFilter, DEFAULT_FACTOR_AT_TRUNCATION
 from .jax.dynamics import DynamicsConfig, compute_pressure_diagnostics
 from .jax.states import GridState
@@ -300,7 +300,7 @@ class GFSDynamicsJAX(TendencyStepper):
                 / get_constant(
                     "heat_capacity_of_dry_air_at_constant_pressure", "J kg^-1 K^-1"
                 ),
-                toa_pressure=get_constant("top_of_model_pressure", "Pa"),
+                toa_pressure=top_of_model_pressure(state["a_coord"], state["b_coord"]),
                 radius=get_constant("planetary_radius", "m"),
                 omega=get_constant("planetary_rotation_rate", "s^-1"),
                 g=get_constant("gravitational_acceleration", "m s^-2"),

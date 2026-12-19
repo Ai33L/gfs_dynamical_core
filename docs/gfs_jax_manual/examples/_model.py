@@ -79,7 +79,7 @@ def build_model(resolution="T21", n_lev=20) -> ModelBundle:
         cp=get_constant("heat_capacity_of_dry_air_at_constant_pressure", "J kg^-1 K^-1"),
         rv=get_constant("gas_constant_of_vapor_phase", "J kg^-1 K^-1"),
         cvap=get_constant("heat_capacity_of_vapor_phase", "J kg^-1 K^-1"),
-        toa_pressure=get_constant("top_of_model_pressure", "Pa"),
+        toa_pressure=float(ak[-1]),  # the top interface, where bk = 0
         radius=get_constant("planetary_radius", "m"),
         omega=get_constant("planetary_rotation_rate", "s^-1"),
         g=get_constant("gravitational_acceleration", "m s^-2"),

@@ -12,7 +12,7 @@ import numpy as np
 import sys
 import logging
 
-from ._property_utils import GFSError, get_valid_properties
+from ._property_utils import GFSError, get_valid_properties, top_of_model_pressure
 from .topography import TopographyFilter, DEFAULT_FACTOR_AT_TRUNCATION
 
 try:
@@ -228,7 +228,6 @@ class GFSDynamicalCore(TendencyStepper):
         self._Cvap = get_constant("heat_capacity_of_vapor_phase", "J/kg/K")
         self._fvirt = (1 - self._Rd / self._Rv) / (self._Rd / self._Rv)
         self._dry_pressure = get_constant("reference_air_pressure", "Pa")
-        self._toa_pressure = get_constant("top_of_model_pressure", "Pa")
 
     def _initialize_model(self, state, timestep):
         assert not self.initialized
@@ -252,6 +251,8 @@ class GFSDynamicalCore(TendencyStepper):
             self._Cp,
             self._Cvap,
         )
+
+        self._toa_pressure = top_of_model_pressure(state["a_coord"], state["b_coord"])
 
         _gfs_dynamics.set_model_grid(
             self._num_lats,

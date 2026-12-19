@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-import sympl
-
 from .component import GFSDynamicalCore
-
-
-sympl.set_constant("top_of_model_pressure", 20.0, "Pa")
 
 __all__ = GFSDynamicalCore
 
