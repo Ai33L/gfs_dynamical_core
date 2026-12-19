@@ -2,8 +2,8 @@
 History
 =======
 
-Unreleased
-~~~~~~~~~~
+v0.3.5
+~~~~~~
 
 * The model top's pressure is read from the grid (the top interface's ``a``
   coordinate, where ``b`` is zero), not from a ``top_of_model_pressure``
