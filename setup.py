@@ -54,26 +54,32 @@ test_requirements = [
 ]
 
 
-# Find first gcc directory
+# Homebrew installs only versioned compilers (gfortran-15, gcc-15), on Apple
+# silicon under /opt/homebrew; plain "gfortran" is not on the GitHub macOS
+# runners. Same detection as climt's fortran/_build_config.py.
 def find_homebrew_gcc():
-    return glob.glob("/usr/local/Cellar/gcc*")[0]
+    candidates = []
+    for path in ("/opt/homebrew/Cellar/gcc*", "/usr/local/Cellar/gcc*"):
+        candidates.extend(glob.glob(path))
+    if not candidates:
+        print("Warning: could not find Homebrew GCC in the standard locations.")
+        return None
+    return sorted(candidates, reverse=True)[0]
 
 
-# Platform specific settings
 def guess_compiler_name(env_name):
-
-    search_string = ""
-    if env_name == "FC":
-        search_string = "gfortran-\d$"
-    if env_name == "CC":
-        search_string = "gcc-\d$"
-
+    search_string = {"FC": r"gfortran-\d+$", "CC": r"gcc-\d+$"}[env_name]
     gcc_dir = find_homebrew_gcc()
+    if gcc_dir is None:
+        return
     for root, dirs, files in os.walk(gcc_dir):
+        if not root.endswith("/bin"):
+            continue
         for line in files:
             if re.match(search_string, line):
-                print("Using ", env_name, "= ", line)
-                os.environ[env_name] = line
+                print("Using", env_name, "=", os.path.join(root, line))
+                os.environ[env_name] = os.path.join(root, line)
+                return
 
 
 operating_system = platform.system()
@@ -101,21 +107,20 @@ openblas_path = lib_path_list[0] + "/libopenblas.a"
 
 # Compile libraries
 
+if operating_system == "Darwin":
+    if "FC" not in os.environ:
+        guess_compiler_name("FC")
+        if "FC" in os.environ:
+            os.environ.setdefault("F77", os.environ["FC"])
+    if "CC" not in os.environ:
+        guess_compiler_name("CC")
+
 if "FC" not in os.environ:
-    if operating_system == "Darwin":
-        # guess_compiler_name('FC')
-        os.environ["FC"] = "gfortran"
-        os.environ["F77"] = "gfortran"
-    else:
-        os.environ["FC"] = "gfortran"
-        os.environ["F77"] = "gfortran"
+    os.environ["FC"] = "gfortran"
+    os.environ["F77"] = "gfortran"
 
 if "CC" not in os.environ:
-    if operating_system == "Darwin":
-        # guess_compiler_name('CC')
-        os.environ["CC"] = "gcc"
-    else:
-        os.environ["CC"] = "gcc"
+    os.environ["CC"] = "gcc"
 
 if "GFS_OPT_FLAGS" not in os.environ:
     os.environ["GFS_OPT_FLAGS"] = "-O3"
