@@ -2,6 +2,13 @@
 History
 =======
 
+v0.3.6
+~~~~~~
+
+* Add ``gfs_dynamical_core.jax.pure_step`` with ``GFSSetup``, ``gfs_setup``,
+  and ``gfs_step`` for pure, jittable (and ``jax.lax.scan``-compatible) GFS
+  stepping. ``GFSDynamicsJAX.array_call`` now delegates to these functions.
+
 v0.3.5
 ~~~~~~
 
