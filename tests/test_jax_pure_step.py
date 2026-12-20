@@ -405,3 +405,36 @@ def test_component_with_wildcard_specific_humidity_dims():
     np.testing.assert_allclose(
         new_state["specific_humidity"].values, expected, rtol=1e-6
     )
+
+
+def test_component_with_aliased_interface_pressure():
+    from sympl import TendencyComponent
+
+    class AliasedInterfacePressureComponent(TendencyComponent):
+        input_properties = {
+            "air_pressure_on_interface_levels": {
+                "dims": ["interface_levels", "lat", "lon"],
+                "units": "Pa",
+                "alias": "p_int",
+            },
+        }
+        tendency_properties = {}
+        diagnostic_properties = {}
+
+        def array_call(self, state):
+            assert "p_int" in state
+            return {}, {}
+
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    comp = AliasedInterfacePressureComponent()
+    dycore = GFSDynamicsJAX(tendency_component_list=[comp])
+    assert dycore.input_properties["air_pressure_on_interface_levels"]["alias"] == "p_int"
+
+    state = climt.get_default_state([dycore], grid_state=grid)
+    _, new_state = dycore(state, timestep=ts)
+
+    assert "air_pressure_on_interface_levels" in new_state
+    p_if = new_state["air_pressure_on_interface_levels"].values
+    assert (p_if[0] > p_if[-1]).all()

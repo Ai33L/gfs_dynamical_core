@@ -242,7 +242,7 @@ class GFSDynamicsJAX(TendencyStepper):
         new_state = self._tracer_packer.unpack(raw_new.pop("tracers"), state)
         new_state.update(
             restore_data_arrays_with_properties(
-                raw_new, self.output_properties, state, self.input_properties,
+                raw_new, self._gfs_output_properties, state, self._gfs_input_properties,
                 ignore_missing=True,
             )
         )
