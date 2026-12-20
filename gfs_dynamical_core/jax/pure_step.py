@@ -111,6 +111,8 @@ def gfs_setup(
         - ``topography_filter_factor`` (float or ``None``, default
           ``DEFAULT_FACTOR_AT_TRUNCATION``)
         - ``tracer_names`` (sequence of str, default ``("specific_humidity",)``)
+        - ``number_of_damped_levels`` (int, default ``0``)
+        - ``damping_timescale`` (float, seconds, default ``2.0 * 86400``)
     """
     options = options or {}
     adiabatic = options.get("adiabatic", False)
@@ -119,6 +121,8 @@ def gfs_setup(
         "topography_filter_factor", DEFAULT_FACTOR_AT_TRUNCATION
     )
     tracer_names = tuple(options.get("tracer_names", ("specific_humidity",)))
+    number_of_damped_levels = options.get("number_of_damped_levels", 0)
+    damping_timescale = options.get("damping_timescale", 2.0 * 86400)
 
     temp = jnp.asarray(grid["air_temperature"])
     ps = jnp.asarray(grid["surface_air_pressure"])
@@ -184,7 +188,13 @@ def gfs_setup(
         aa33=_default_sc.aa33,
         bb4=_default_sc.bb4,
     )
-    diff_ops = init_diffusion_operators(dyn_config, trans_config, dt)
+    diff_ops = init_diffusion_operators(
+        dyn_config,
+        trans_config,
+        dt,
+        number_of_damped_levels=number_of_damped_levels,
+        damping_timescale=damping_timescale,
+    )
     stepper_config = StepperConfig(
         dt=dt,
         explicit=False,
@@ -348,8 +358,10 @@ def _step_with_phys_tends(
         "specific_humidity": tracers_out[0],
         "tracers": tracers_out,
         "air_pressure": _real(pd.prs),
-        # pd.pk is bottom-to-top; climt/component.py convention is top-to-bottom.
-        "air_pressure_on_interface_levels": _real(pd.pk[::-1]),
+        # pd.pk is already bottom-to-top (surface at index 0, TOA at -1),
+        # matching climt.get_grid and Fortran component.py output after its
+        # flip back from Fortran top-to-bottom order.
+        "air_pressure_on_interface_levels": _real(pd.pk),
     }
     return spec_final, out
 

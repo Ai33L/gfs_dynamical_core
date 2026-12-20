@@ -97,6 +97,8 @@ class GFSDynamicsJAX(TendencyStepper):
         adiabatic=False,
         zero_negative_moisture=True,
         topography_filter_factor=DEFAULT_FACTOR_AT_TRUNCATION,
+        number_of_damped_levels=0,
+        damping_timescale=2.0 * 86400,
         **kwargs,
     ):
         tendency_component_list = tendency_component_list or []
@@ -142,6 +144,8 @@ class GFSDynamicsJAX(TendencyStepper):
 
         self.adiabatic = adiabatic
         self._zero_negative_moisture = zero_negative_moisture
+        self.number_of_damped_levels = number_of_damped_levels
+        self.damping_timescale = damping_timescale
         # ---- existing jnp-pipeline state (unchanged) ----
         self._setup = None
         self.dyn_config = None
@@ -271,6 +275,8 @@ class GFSDynamicsJAX(TendencyStepper):
                     self._topography_filter.factor_at_truncation
                 ),
                 "tracer_names": tuple(self._tracer_packer.tracer_names),
+                "number_of_damped_levels": self.number_of_damped_levels,
+                "damping_timescale": self.damping_timescale,
             }
             self._setup, spec_init = gfs_setup(state, dt, options)
             self.dyn_config = self._setup.dyn_config

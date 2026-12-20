@@ -318,3 +318,58 @@ def test_array_call_raises_for_unregistered_tracer_tendency():
     }
     with pytest.raises(KeyError, match="unregistered_tracer"):
         dycore.array_call(raw_state0, ts, prognostic_tendencies=da_tends)
+
+
+def test_air_pressure_on_interface_levels_is_bottom_to_top():
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    dycore = GFSDynamicsJAX()
+    state = climt.get_default_state([dycore], grid_state=grid)
+    raw_state0 = _raw_state_from_climt(dycore, state)
+
+    setup, spec0 = gfs_setup(raw_state0, timestep_seconds=ts.total_seconds())
+    _, out = jax.jit(gfs_step)(spec0, raw_state0, {}, setup)
+
+    p_if_in = (
+        state["air_pressure_on_interface_levels"]
+        .transpose("interface_levels", "lat", "lon")
+        .values
+    )
+    p_if_out = np.asarray(out["air_pressure_on_interface_levels"])
+    assert (p_if_in[0] > p_if_in[-1]).all()
+    assert (p_if_out[0] > p_if_out[-1]).all()
+    np.testing.assert_allclose(p_if_out[0], out["surface_air_pressure"], rtol=1e-12)
+    np.testing.assert_allclose(p_if_out, p_if_in, rtol=1e-6)
+
+
+def test_damped_levels_and_damping_timescale_wired_through_setup_and_component():
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    dycore_default = GFSDynamicsJAX()
+    state = climt.get_default_state([dycore_default], grid_state=grid)
+    raw_state0 = _raw_state_from_climt(dycore_default, state)
+
+    setup_undamped, _ = gfs_setup(raw_state0, timestep_seconds=ts.total_seconds())
+    assert np.all(np.asarray(setup_undamped.stepper_config.dmp_prof) == 0.0)
+
+    setup_damped, _ = gfs_setup(
+        raw_state0,
+        timestep_seconds=ts.total_seconds(),
+        options={"number_of_damped_levels": 3, "damping_timescale": 86400.0},
+    )
+    dmp_setup = np.asarray(setup_damped.stepper_config.dmp_prof)
+    assert np.all(dmp_setup[:-3] == 0.0)
+    assert np.all(dmp_setup[-3:] > 0.0)
+
+    dycore_damped = GFSDynamicsJAX(
+        number_of_damped_levels=3, damping_timescale=86400.0
+    )
+    dycore_damped.array_call(raw_state0, ts)
+    np.testing.assert_allclose(
+        np.asarray(dycore_damped.stepper_config.dmp_prof),
+        dmp_setup,
+        rtol=1e-12,
+        atol=0.0,
+    )
