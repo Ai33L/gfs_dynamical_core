@@ -310,8 +310,8 @@ class GFSDynamicsJAX(TendencyStepper):
             raw_tends = {}
             for name in tend_names:
                 if name in prognostic_tendencies:
-                    if name in self.input_properties:
-                        props = self.input_properties[name]
+                    if name in self._gfs_input_properties:
+                        props = self._gfs_input_properties[name]
                     elif name in tracer_props:
                         props = tracer_props[name]
                     else:

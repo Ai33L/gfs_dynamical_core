@@ -373,3 +373,35 @@ def test_damped_levels_and_damping_timescale_wired_through_setup_and_component()
         rtol=1e-12,
         atol=0.0,
     )
+
+
+def test_component_with_wildcard_specific_humidity_dims():
+    from sympl import TendencyComponent
+
+    class WildcardMoistureTendency(TendencyComponent):
+        input_properties = {
+            "specific_humidity": {"dims": ["*", "mid_levels"], "units": "kg/kg"},
+        }
+        tendency_properties = {
+            "specific_humidity": {"dims": ["*", "mid_levels"], "units": "kg/kg s^-1"},
+        }
+        diagnostic_properties = {}
+
+        def array_call(self, state):
+            return {"specific_humidity": np.full_like(state["specific_humidity"], 1e-7)}, {}
+
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    comp = WildcardMoistureTendency()
+    dycore = GFSDynamicsJAX(tendency_component_list=[comp])
+    assert dycore.input_properties["specific_humidity"]["dims"] == ["*", "mid_levels"]
+
+    state = climt.get_default_state([dycore], grid_state=grid)
+    state["specific_humidity"].values[:] = 0.005
+    _, new_state = dycore(state, timestep=ts)
+
+    expected = 0.005 + 1e-7 * ts.total_seconds()
+    np.testing.assert_allclose(
+        new_state["specific_humidity"].values, expected, rtol=1e-6
+    )
