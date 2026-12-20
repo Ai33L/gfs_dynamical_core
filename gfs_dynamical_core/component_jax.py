@@ -4,6 +4,7 @@ import numpy as np
 from sympl import (
     TendencyStepper,
     get_constant,
+    get_tracer_input_properties,
     get_tracer_names,
     ImplicitTendencyComponentComposite,
     get_numpy_arrays_with_properties,
@@ -297,23 +298,24 @@ class GFSDynamicsJAX(TendencyStepper):
                 "surface_air_pressure",
                 *self._setup.tracer_names,
             }
-            prepend_units = dict(self.prepend_tracers)
+            tracer_props = get_tracer_input_properties(
+                self.prepend_tracers, self.tracer_dims
+            )
             raw_tends = {}
             for name in tend_names:
                 if name in prognostic_tendencies:
                     if name in self.input_properties:
-                        units = self.input_properties[name]["units"] + " s^-1"
-                        dims = self.input_properties[name]["dims"]
-                    elif name in prepend_units:
-                        units = prepend_units[name] + " s^-1"
-                        dims = ("mid_levels", "lat", "lon")
+                        props = self.input_properties[name]
+                    elif name in tracer_props:
+                        props = tracer_props[name]
                     else:
-                        units = prognostic_tendencies[name].attrs["units"]
-                        dims = ("mid_levels", "lat", "lon")
+                        raise KeyError(
+                            f"Unknown target units/dims for tendency {name!r}"
+                        )
                     arr = (
                         prognostic_tendencies[name]
-                        .to_units(units)
-                        .transpose(*dims)
+                        .to_units(props["units"] + " s^-1")
+                        .transpose(*props["dims"])
                         .values
                     )
                     raw_tends[name] = jnp.asarray(np.ascontiguousarray(arr))

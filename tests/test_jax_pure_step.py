@@ -222,3 +222,99 @@ def test_gfs_step_matches_array_call_with_moisture_and_ps_tendencies():
     assert (np.asarray(out_b["specific_humidity"]) >= 0.0).all()
     for key in out_a:
         np.testing.assert_allclose(out_b[key], out_a[key], rtol=1e-12, atol=1e-12)
+
+
+def _register_test_tracer(name, default_value, units="kg/kg"):
+    from sympl import register_tracer
+    import climt._core.initialization as cinit
+
+    register_tracer(name, units)
+    cinit.default_values[name] = {
+        "value": default_value,
+        "units": units,
+        "domain": "atmosphere",
+    }
+
+
+def _unregister_test_tracer(name):
+    from sympl._core.tracers import _tracer_names, _tracer_unit_dict
+    import climt._core.initialization as cinit
+
+    _tracer_unit_dict.pop(name, None)
+    while name in _tracer_names:
+        _tracer_names.remove(name)
+    cinit.default_values.pop(name, None)
+
+
+def test_array_call_converts_registered_tracer_tendency_units():
+    from sympl import DataArray
+
+    _register_test_tracer("unit_test_tracer", 0.0, units="kg/kg")
+    try:
+        L, n_lev = 16, 10
+        ts = timedelta(minutes=10)
+        grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+        dycore = GFSDynamicsJAX()
+        state = climt.get_default_state([dycore], grid_state=grid)
+        raw_state0 = _raw_state_from_climt(dycore, state)
+
+        # Supply tendency in g/kg s^-1; registered tracer unit is kg/kg.
+        tend_g_per_kg_s = np.full((n_lev, L, 2 * L - 1), 1.0e-3)
+        tend_kg_per_kg_s = tend_g_per_kg_s * 1.0e-3
+        da_tends = {
+            "unit_test_tracer": DataArray(
+                tend_g_per_kg_s,
+                dims=("mid_levels", "lat", "lon"),
+                attrs={"units": "g/kg s^-1"},
+            ),
+        }
+
+        _, out_a = dycore.array_call(raw_state0, ts, prognostic_tendencies=da_tends)
+
+        setup, spec0 = gfs_setup(
+            raw_state0,
+            timestep_seconds=ts.total_seconds(),
+            options={
+                "adiabatic": False,
+                "zero_negative_moisture": True,
+                "tracer_names": tuple(dycore._tracer_packer.tracer_names),
+            },
+        )
+        _, out_b = jax.jit(gfs_step)(
+            spec0, raw_state0, {"unit_test_tracer": tend_kg_per_kg_s}, setup
+        )
+
+        # Verify unit conversion occurred (1e-6 kg/kg s^-1 * 600 s = 6e-4, not 0.6).
+        np.testing.assert_allclose(
+            out_a["tracers"][1], tend_kg_per_kg_s * ts.total_seconds(), rtol=1e-6
+        )
+        for key in out_a:
+            np.testing.assert_allclose(out_b[key], out_a[key], rtol=1e-12, atol=1e-12)
+    finally:
+        _unregister_test_tracer("unit_test_tracer")
+
+
+def test_array_call_raises_for_unregistered_tracer_tendency():
+    import pytest
+    from sympl import DataArray
+
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    dycore = GFSDynamicsJAX()
+    state = climt.get_default_state([dycore], grid_state=grid)
+    raw_state0 = _raw_state_from_climt(dycore, state)
+    # Initialize _setup, then inject an unregistered tracer name into _setup.
+    dycore.array_call(raw_state0, ts)
+    dycore._setup = dycore._setup._replace(
+        tracer_names=("specific_humidity", "unregistered_tracer")
+    )
+    da_tends = {
+        "unregistered_tracer": DataArray(
+            np.zeros((n_lev, L, 2 * L - 1)),
+            dims=("mid_levels", "lat", "lon"),
+            attrs={"units": "g/kg s^-1"},
+        ),
+    }
+    with pytest.raises(KeyError, match="unregistered_tracer"):
+        dycore.array_call(raw_state0, ts, prognostic_tendencies=da_tends)
