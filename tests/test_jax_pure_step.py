@@ -15,7 +15,12 @@ import numpy as np
 from sympl import get_numpy_arrays_with_properties
 
 from gfs_dynamical_core.component_jax import GFSDynamicsJAX
-from gfs_dynamical_core.jax.pure_step import GFSSetup, gfs_setup, gfs_step
+from gfs_dynamical_core.jax.pure_step import (
+    GFSSetup,
+    gfs_setup,
+    gfs_step,
+    spectral_state_from_grid,
+)
 
 
 def _raw_state_from_climt(dycore, state):
@@ -438,3 +443,27 @@ def test_component_with_aliased_interface_pressure():
     assert "air_pressure_on_interface_levels" in new_state
     p_if = new_state["air_pressure_on_interface_levels"].values
     assert (p_if[0] > p_if[-1]).all()
+
+
+def test_spectral_state_from_grid_recovers_the_stepped_state():
+    """A run can restart from its grid fields: the spectral state rebuilt from
+    gfs_step's grid output equals the spectral state it carried, to round-off."""
+    L, n_lev = 16, 10
+    ts = timedelta(minutes=10)
+    grid = climt.get_grid(nx=2 * L - 1, ny=L, nz=n_lev)
+    dycore = GFSDynamicsJAX()
+    state = climt.get_default_state([dycore], grid_state=grid)
+    state["eastward_wind"].values[...] = 5.0
+    raw_state0 = _raw_state_from_climt(dycore, state)
+    setup, spec0 = gfs_setup(raw_state0, timestep_seconds=ts.total_seconds())
+
+    spec, out = spec0, raw_state0
+    for _ in range(3):
+        spec, out = gfs_step(spec, out, {}, setup)
+    rebuilt = spectral_state_from_grid(out, setup)
+    for field in ("vorticity", "divergence", "temperature", "log_surface_pressure", "tracers"):
+        expected = np.asarray(getattr(spec, field))
+        scale = max(float(np.max(np.abs(expected))), 1e-30)
+        np.testing.assert_allclose(
+            np.asarray(getattr(rebuilt, field)), expected, rtol=0, atol=1e-10 * scale
+        )

@@ -257,6 +257,21 @@ def gfs_setup(
     return setup, spec_state
 
 
+def spectral_state_from_grid(
+    grid: dict[str, jnp.ndarray], setup: GFSSetup
+) -> SpectralState:
+    """The spectral state of grid fields, for restarting a run from them.
+
+    ``grid`` holds ``eastward_wind``, ``northward_wind``, ``air_temperature``,
+    ``surface_air_pressure`` and ``tracers`` in the component's input units and
+    dims (the keys :func:`gfs_setup` takes and :func:`gfs_step` returns). The
+    spectral state carries a single time level, so a run continued from
+    ``spectral_state_from_grid(out, setup)`` matches one continued from the
+    carried state to round-off. Jittable and differentiable.
+    """
+    return _grid_to_initial_spectral(grid, setup.trans_config)
+
+
 def _real(arr: jnp.ndarray) -> jnp.ndarray:
     return arr.real if jnp.iscomplexobj(arr) else arr
 
