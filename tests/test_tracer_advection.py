@@ -16,6 +16,11 @@ DYCORES = [GFSDynamicalCore, GFSDynamicsJAX]
 
 NAME = "cloud_liquid_water_mixing_ratio"
 
+pytestmark = pytest.mark.skipif(
+    NAME not in climt._core.initialization.default_values,
+    reason="this climt (0.31.0 or older) does not register {}".format(NAME),
+)
+
 
 class Warm(Stepper):
     """Raises surface_temperature, which no dycore steps, by 1 K a step."""

@@ -47,7 +47,10 @@ class GetGridTests(unittest.TestCase):
         for name, value in state.items():
             if name != "time":
                 state_dim_names.extend(value.dims)
-        extra_dims = set(state_dim_names).difference(dim_names)
+        # climt after 0.31.0 also puts the soil interfaces in every grid.
+        extra_dims = set(state_dim_names).difference(
+            dim_names, ["soil_interface_levels"]
+        )
         missing_dims = set(dim_names).difference(state_dim_names)
         assert len(extra_dims) == 0
         assert len(missing_dims) == 0

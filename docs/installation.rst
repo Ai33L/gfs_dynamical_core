@@ -7,7 +7,7 @@ Installation
 pip install
 -----------
 
-Python versions supported - 3.8, 3.9 and 3.10
+Python versions supported - 3.11 and 3.12
 
 You can install gfs_dynamical_core using the command. This should
 also automatically install the correct version of climt.
