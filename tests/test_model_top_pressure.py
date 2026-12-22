@@ -1,7 +1,9 @@
 """The model top's pressure comes from the grid, not from a sympl constant."""
+import subprocess
+import sys
+
 import numpy as np
 import pytest
-import sympl
 
 from gfs_dynamical_core._property_utils import GFSError, top_of_model_pressure
 
@@ -16,8 +18,16 @@ def test_top_pressure_is_the_top_a_coordinate(p_top):
 
 
 def test_importing_gfs_sets_no_constant():
-    import gfs_dynamical_core  # noqa: F401
-    assert "top_of_model_pressure" not in sympl.get_constants_string()
+    # In a fresh process, with climt imported first: climt 0.31.0 sets the
+    # constant itself, which is not what this test is about.
+    code = (
+        "import climt, sympl\n"
+        "before = sympl.get_constants_string()\n"
+        "import gfs_dynamical_core\n"
+        "added = set(sympl.get_constants_string().split()) - set(before.split())\n"
+        "assert 'top_of_model_pressure' not in ' '.join(added), added\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_nonzero_top_b_is_refused():

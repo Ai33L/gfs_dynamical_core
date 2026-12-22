@@ -259,8 +259,15 @@ def compare_outputs(current, cached):
         raise AssertionError("Different number of dicts returned than cached.")
 
 
+# Grid fields that climt added after the cache was written. The dycore passes
+# them through unchanged and never reads them.
+GRID_FIELDS_NOT_IN_CACHE = {"height_on_soil_interface_levels"}
+
+
 def compare_one_state_pair(current, cached):
     for key in current.keys():
+        if key in GRID_FIELDS_NOT_IN_CACHE and key not in cached:
+            continue
         if key == "time":
             assert key in cached.keys()
         else:
