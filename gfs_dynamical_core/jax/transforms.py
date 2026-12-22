@@ -1,11 +1,23 @@
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import struct
-from s2fft.precompute_transforms import spherical as _pre_spherical
-from s2fft.precompute_transforms.construct import (
-    spin_spherical_kernel_jax as _build_spin_kernel,
-)
+
+# s2fft >= 1.6 warns on import when its optional CUDA plugin is missing,
+# which is always the case on CPU. GFS uses only the precompute transforms,
+# which do not need the plugin, so silence that one warning.
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The s2fft CUDA plugin is not installed",
+        category=UserWarning,
+    )
+    from s2fft.precompute_transforms import spherical as _pre_spherical
+    from s2fft.precompute_transforms.construct import (
+        spin_spherical_kernel_jax as _build_spin_kernel,
+    )
 
 from .states import GridGradients, GridState, SpectralState, SpectralTendencies
 
