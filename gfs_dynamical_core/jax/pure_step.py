@@ -68,9 +68,16 @@ def _fvirt(rd: float, rv: float) -> float:
     return (1.0 - rd / rv) / (rd / rv)
 
 
+def _virtual_factor(tracers: jnp.ndarray, fvirt: float) -> jnp.ndarray | float:
+    """T_v / T = 1 + fvirt q, with tracer 0 the specific humidity."""
+    return 1 + fvirt * tracers[0] if tracers.shape[0] else 1.0
+
+
 def _grid_to_initial_spectral(
-    grid: dict[str, np.ndarray], trans_config: TransformConfig
+    grid: dict[str, np.ndarray], trans_config: TransformConfig, fvirt: float
 ) -> SpectralState:
+    """Spectral state of grid fields. Its temperature is the virtual temperature,
+    the variable the dynamics step (as in the Fortran core)."""
     u = jnp.asarray(grid["eastward_wind"])
     v = jnp.asarray(grid["northward_wind"])
     temp = jnp.asarray(grid["air_temperature"])
@@ -79,7 +86,7 @@ def _grid_to_initial_spectral(
     grid_orig = GridState(
         u=u,
         v=v,
-        temperature=temp,
+        temperature=temp * _virtual_factor(tracers, fvirt),
         vorticity=jnp.zeros_like(u),
         divergence=jnp.zeros_like(u),
         log_surface_pressure=jnp.log(ps),
@@ -208,7 +215,8 @@ def gfs_setup(
         dmp_prof=diff_ops["dmp_prof"],
     )
 
-    spec_state = _grid_to_initial_spectral(grid, trans_config)
+    fvirt = _fvirt(rd, rv)
+    spec_state = _grid_to_initial_spectral(grid, trans_config, fvirt)
 
     # Surface geopotential gradients on the native grid (static topography).
     sampling = trans_config.sampling
@@ -250,7 +258,7 @@ def gfs_setup(
         latitudes=latitudes,
         gauss_weights=gauss_weights,
         pdryini=pdryini,
-        fvirt=_fvirt(rd, rv),
+        fvirt=fvirt,
         zero_negative_moisture=bool(zero_negative_moisture),
         tracer_names=tracer_names,
     )
@@ -269,7 +277,7 @@ def spectral_state_from_grid(
     ``spectral_state_from_grid(out, setup)`` matches one continued from the
     carried state to round-off. Jittable and differentiable.
     """
-    return _grid_to_initial_spectral(grid, setup.trans_config)
+    return _grid_to_initial_spectral(grid, setup.trans_config, setup.fvirt)
 
 
 def _real(arr: jnp.ndarray) -> jnp.ndarray:
@@ -366,7 +374,9 @@ def _step_with_phys_tends(
     tracers_out = _real(grid_final.tracers)
 
     out = {
-        "air_temperature": _real(grid_final.temperature),
+        # the spectral state carries virtual temperature
+        "air_temperature": _real(grid_final.temperature)
+        / _virtual_factor(tracers_out, setup.fvirt),
         "eastward_wind": _real(grid_final.u),
         "northward_wind": _real(grid_final.v),
         "surface_air_pressure": jnp.exp(log_ps),
