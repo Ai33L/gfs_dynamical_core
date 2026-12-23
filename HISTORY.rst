@@ -2,8 +2,8 @@
 History
 =======
 
-Unreleased
-~~~~~~~~~~
+v0.3.8
+~~~~~~
 
 * Fix: the JAX core stepped ``air_temperature`` where the dynamics step virtual
   temperature. It now converts to T (1 + fvirt q) on the way in and back on the
