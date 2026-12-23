@@ -3,4 +3,4 @@ from .component import GFSDynamicalCore
 
 __all__ = GFSDynamicalCore
 
-__version__ = "0.3.7"
+__version__ = "0.3.8"

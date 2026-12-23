@@ -15,12 +15,10 @@ from ._property_utils import GFSError, get_valid_properties
 from .topography import TopographyFilter, DEFAULT_FACTOR_AT_TRUNCATION
 from .jax.pure_step import (
     _grid_to_initial_spectral,
-    _step_with_phys_tends,
     gfs_setup,
     gfs_step,
 )
 from .jax.stepper import (
-    PhysicsTendencies,
     advance,
     advance_with_tendencies,
 )
@@ -167,10 +165,9 @@ class GFSDynamicsJAX(TendencyStepper):
         self._jit_advance = jax.jit(advance)
         # Pure-function variant that also applies a time-split physics
         # increment (grid-space PhysicsTendencies -> spectral) inside the
-        # same jit trace. Used whenever self._phys_tendencies is set.
+        # same jit trace.
         self._jit_advance_t = jax.jit(advance_with_tendencies)
         self._jit_gfs_step = jax.jit(gfs_step)
-        self._jit_step_phys = jax.jit(_step_with_phys_tends)
         # Cached spectral state: only do grid_to_spectral once (for the
         # initial condition).  After that, advance directly in spectral
         # space to avoid repeated grid→spectral→grid round-trip errors.
@@ -199,21 +196,13 @@ class GFSDynamicsJAX(TendencyStepper):
         if u_tend is None and v_tend is None and t_tend is None:
             self._phys_tendencies = None
         else:
-            u_t = jnp.asarray(u_tend)
-            v_t = jnp.asarray(v_tend)
-            t_t = jnp.asarray(t_tend)
-            n_lev, n_lat, n_lon = t_t.shape
-            # Number of tracers must match the dynamical core's tracer stack
-            # (always >= 1: specific_humidity is prepended). Zero tendency
-            # for all of them since this legacy path only forces u/v/T.
-            n_tracers = len(self._tracer_packer.tracer_names)
-            self._phys_tendencies = PhysicsTendencies(
-                u=u_t,
-                v=v_t,
-                virtual_temperature=t_t,
-                log_surface_pressure=jnp.zeros((n_lat, n_lon)),
-                tracers=jnp.zeros((n_tracers, n_lev, n_lat, n_lon)),
-            )
+            # Stepped as any physics tendency: gfs_step converts the temperature
+            # tendency to a virtual-temperature one.
+            self._phys_tendencies = {
+                "eastward_wind": jnp.asarray(u_tend),
+                "northward_wind": jnp.asarray(v_tend),
+                "air_temperature": jnp.asarray(t_tend),
+            }
 
     def __call__(self, state, timestep):
         """Fortran-style, component-driven step: gather physics tendencies
@@ -291,7 +280,7 @@ class GFSDynamicsJAX(TendencyStepper):
 
         if self._spec_state is None:
             self._spec_state = _grid_to_initial_spectral(
-                state, self._setup.trans_config
+                state, self._setup.trans_config, self._setup.fvirt
             )
 
         spec_orig = self._spec_state
@@ -333,12 +322,6 @@ class GFSDynamicsJAX(TendencyStepper):
             spec_final, raw_out = self._jit_gfs_step(
                 spec_orig, jax_grid, raw_tends, self._setup
             )
-        elif self._phys_tendencies is not None:
-            # Legacy set_physics_tendencies path (plain virtual_temperature,
-            # no moisture virtual-T conversion).
-            spec_final, raw_out = self._jit_step_phys(
-                spec_orig, self._phys_tendencies, self._setup
-            )
         else:
             jax_grid = {
                 "air_temperature": jnp.asarray(state["air_temperature"]),
@@ -346,7 +329,7 @@ class GFSDynamicsJAX(TendencyStepper):
                 "tracers": jnp.asarray(state["tracers"]),
             }
             spec_final, raw_out = self._jit_gfs_step(
-                spec_orig, jax_grid, {}, self._setup
+                spec_orig, jax_grid, self._phys_tendencies or {}, self._setup
             )
 
         # Cache the (possibly moisture-clipped) spectral state for the next

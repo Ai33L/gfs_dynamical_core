@@ -2,6 +2,20 @@
 History
 =======
 
+v0.3.8
+~~~~~~
+
+* Fix: the JAX core stepped ``air_temperature`` where the dynamics step virtual
+  temperature. It now converts to T (1 + fvirt q) on the way in and back on the
+  way out, as the Fortran core does. Before, a humidity tendency warmed or cooled
+  the air (evaporation by about 7 % of its latent heat), and moisture did not act
+  on the pressure gradient. Results change wherever the humidity is not zero.
+* ``SpectralState.temperature`` in the JAX core is now the virtual temperature. A
+  spectral state saved by an older version, from a moist run, must be rebuilt from
+  the grid fields with ``spectral_state_from_grid``.
+* ``GFSDynamicsJAX.set_physics_tendencies`` takes a temperature tendency, not a
+  virtual-temperature one, as documented.
+
 v0.3.7
 ~~~~~~
 
