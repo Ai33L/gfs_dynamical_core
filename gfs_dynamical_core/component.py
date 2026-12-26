@@ -24,6 +24,11 @@ except ImportError as error:
     )
     print(error)
 
+# The Fortran arrays belong to the process, not to one core: every
+# GFSDynamicalCore steps with the same ones. These are the ids of the cores that
+# have initialized them and still exist; the last one to go frees them.
+_cores_using_fortran_data = set()
+
 
 class GFSDynamicalCore(TendencyStepper):
     """
@@ -266,6 +271,7 @@ class GFSDynamicalCore(TendencyStepper):
         )
 
         logging.info("Initialising dynamical core, this could take some time...")
+        _cores_using_fortran_data.add(id(self))
 
         gaussian_weights, area_weights, latitudes, longitudes = (
             _gfs_dynamics.init_model(
@@ -620,10 +626,14 @@ class GFSDynamicalCore(TendencyStepper):
             self._hash_surface_pressure = p_surf_hash
 
     def __del__(self):
-        """call shutdown in fortran code"""
-        logging.info("Cleaning up dynamical core...")
-        _gfs_dynamics.shut_down_model()
-        logging.info("Done!")
+        """Free the Fortran arrays, unless another core still uses them."""
+        if id(self) not in _cores_using_fortran_data:
+            return
+        _cores_using_fortran_data.remove(id(self))
+        if not _cores_using_fortran_data:
+            logging.info("Cleaning up dynamical core...")
+            _gfs_dynamics.shut_down_model()
+            logging.info("Done!")
 
 
 def get_hash(array):
