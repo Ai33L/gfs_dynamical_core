@@ -2,6 +2,14 @@
 History
 =======
 
+Unreleased
+~~~~~~~~~~
+
+* Fix: deleting a ``GFSDynamicalCore`` freed the Fortran arrays that every core in
+  the process shares, so another core still in use crashed with a segmentation
+  fault at its next step. The arrays are now freed with the last core that uses
+  them. A process with one core was not affected.
+
 v0.3.8
 ~~~~~~
 
